@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>TalhaMusic — Spotify-style Preview Player</title>
+<meta name="description" content="Spotify-style UI that searches songs and plays 30s previews using iTunes Search API. No backend." />
+<link rel="icon" href="data:;base64,iVBORw0KGgo=">
+<style>
+  :root{
+    --bg:#071019; --panel:#0e1620; --muted:#98a3ad; --accent:#1db954;
+    --glass: rgba(255,255,255,0.04); --radius:14px; --text:#e8eef6;
+  }
+  *{box-sizing:border-box}
+  body{margin:0; font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial; background: radial-gradient(800px 400px at 10% 10%, rgba(29,185,84,0.04), transparent), linear-gradient(180deg,#061018,#071326); color:var(--text); padding:26px;}
+  .app{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:280px 1fr;gap:22px}
+  /* SIDEBAR */
+  .sidebar{background:linear-gradient(180deg, rgba(255,255,255,0.02), transparent);padding:18px;border-radius:var(--radius);border:1px solid var(--glass);min-height:520px}
+  .brand{display:flex;gap:12px;align-items:center}
+  .logo{width:54px;height:54px;border-radius:12px;background:linear-gradient(135deg,var(--accent),#20c0ff);display:flex;align-items:center;justify-content:center;font-weight:700}
+  h1{font-size:18px;margin:0}
+  .muted{color:var(--muted);font-size:13px}
+  .nav{margin-top:18px;display:flex;flex-direction:column;gap:8px}
+  .nav button{border:0;background:transparent;color:var(--muted);padding:8px;border-radius:10px;text-align:left;font-weight:700}
+  .nav button.active{background:rgba(255,255,255,0.02);color:var(--text)}
+  .small{font-size:13px;color:var(--muted)}
+  /* MAIN */
+  .panel{background:linear-gradient(180deg, rgba(255,255,255,0.01), transparent);padding:16px;border-radius:var(--radius);border:1px solid var(--glass)}
+  .searchbar{display:flex;gap:10px;align-items:center;background:rgba(255,255,255,0.02);padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,0.02)}
+  input[type="search"]{flex:1;background:transparent;border:0;outline:none;color:inherit;font-size:15px}
+  .controls{display:flex;gap:10px;align-items:center}
+  .btn{background:var(--accent);color:#fff;padding:8px 12px;border-radius:10px;border:0;font-weight:700;cursor:pointer}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:14px}
+  .card{display:flex;gap:10px;align-items:center;padding:10px;border-radius:10px;background:linear-gradient(180deg, rgba(255,255,255,0.01), transparent);border:1px solid rgba(255,255,255,0.02)}
+  .cover{width:64px;height:64px;border-radius:8px;overflow:hidden;flex:0 0 64px}
+  .meta h4{margin:0;font-size:14px}
+  .meta p{margin:6px 0 0;color:var(--muted);font-size:13px}
+  .playSmall{background:transparent;border:1px solid var(--accent);padding:8px;border-radius:10px;color:var(--accent);font-weight:700;cursor:pointer}
+  /* Now playing bar */
+  .nowbar{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;max-width:980px;width:calc(100% - 80px);background:linear-gradient(90deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,0.03);display:flex;gap:12px;align-items:center}
+  .now-cover{width:56px;height:56px;border-radius:8px;overflow:hidden}
+  .now-meta{min-width:220px}
+  .progress{flex:1;height:6px;background:rgba(255,255,255,0.03);border-radius:6px;overflow:hidden;margin:6px 12px}
+  .progress > i{display:block;height:100%;width:0%;background:linear-gradient(90deg,var(--accent),#20c0ff)}
+  .iconbtn{background:transparent;border:0;color:var(--text);font-weight:700;cursor:pointer;padding:8px}
+  .fav{background:transparent;border:1px solid rgba(255,255,255,0.06);padding:6px 8px;border-radius:8px;color:var(--muted);cursor:pointer}
+  .hidden{display:none}
+  @media (max-width:900px){.app{grid-template-columns:1fr;padding:14px}.now-meta{min-width:120px}}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <aside class="sidebar panel">
+    <div class="brand">
+      <div class="logo">T</div>
+      <div>
+        <h1>TalhaMusic</h1>
+        <div class="muted">Preview player • No backend</div>
+      </div>
+    </div>
+
+    <div class="nav">
+      <button class="nav-btn active" data-tab="search">Search</button>
+      <button class="nav-btn" data-tab="favorites">Favorites</button>
+      <button class="nav-btn" data-tab="about">About</button>
+    </div>
+
+    <div style="margin-top:18px" id="sidebarContent">
+      <div id="sidebarSearch" class="">
+        <div class="small">Recent searches:</div>
+        <div id="recentList" style="margin-top:8px"></div>
+      </div>
+
+      <div id="sidebarFavs" class="hidden" style="margin-top:12px">
+        <div class="small">Saved favorites:</div>
+        <div id="favList" style="margin-top:8px"></div>
+      </div>
+
+      <div id="sidebarAbout" class="hidden" style="margin-top:12px;color:var(--muted)">
+        <p>This demo uses the <strong>iTunes Search API</strong> to find songs and play 30s previews.</p>
+      </div>
+    </div>
+
+  </aside>
+
+  <main>
+    <div class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <h2 style="margin:0">Search Music</h2>
+          <div class="muted" style="margin-top:6px">Search songs, artists — click Play to hear a preview.</div>
+        </div>
+        <div class="controls">
+          <div class="searchbar" style="min-width:320px;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 21l-4.35-4.35"></path><circle cx="11" cy="11" r="6"></circle></svg>
+            <input id="searchInput" type="search" placeholder="Search songs, artists..." />
+            <button id="searchBtn" class="btn">Search</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="results" class="grid" style="margin-top:14px"></div>
+
+    </div>
+  </main>
+</div>
+
+<!-- now playing bar -->
+<div class="nowbar hidden" id="nowBar" role="region" aria-label="Now playing">
+  <div class="now-cover"><img id="nowCoverImg" src="" style="width:100%;height:100%;object-fit:cover"></div>
+  <div class="now-meta">
+    <div id="nowTitle" style="font-weight:700"></div>
+    <div id="nowArtist" class="muted" style="font-size:13px"></div>
+  </div>
+
+  <div style="display:flex;align-items:center;gap:8px">
+    <button id="prevBtn" class="iconbtn">⏮</button>
+    <button id="playPauseBtn" class="iconbtn">▶️</button>
+    <button id="nextBtn" class="iconbtn">⏭</button>
+  </div>
+
+  <div class="progress" title="progress" id="progressBar"><i id="progressFill"></i></div>
+  <div style="display:flex;align-items:center;gap:8px">
+    <div id="timeCur" class="muted small">0:00</div>
+    <div id="timeTot" class="muted small">0:30</div>
+    <input id="vol" type="range" min="0" max="1" step="0.01" value="0.9" title="Volume" style="width:90px">
+    <button id="saveFav" class="fav">♡ Save</button>
+  </div>
+</div>
+
+<script>
+/* ---------- Simple iTunes-based preview player ---------- */
+/* Features:
+   - Search iTunes API for songs (no auth)
+   - Render results with cover, title, artist, duration
+   - Play 30s preview via <audio>
+   - Play/Pause, prev/next, progress, volume
+   - Save favorites in localStorage
+   - Spotify-style UI look
+*/
+
+const API = 'https://itunes.apple.com/search?media=music&entity=song&limit=25&country=US&term=';
+const searchInput = document.getElementById('searchInput');
+const searchBtn = document.getElementById('searchBtn');
+const results = document.getElementById('results');
+
+const nowBar = document.getElementById('nowBar');
+const nowCoverImg = document.getElementById('nowCoverImg');
+const nowTitle = document.getElementById('nowTitle');
+const nowArtist = document.getElementById('nowArtist');
+const playPauseBtn = document.getElementById('playPauseBtn');
+const prevBtn = document.getElementById('prevBtn');
+const nextBtn = document.getElementById('nextBtn');
+const progressBar = document.getElementById('progressBar');
+const progressFill = document.getElementById('progressFill');
+const timeCur = document.getElementById('timeCur');
+const timeTot = document.getElementById('timeTot');
+const vol = document.getElementById('vol');
+const saveFav = document.getElementById('saveFav');
+
+const recentList = document.getElementById('recentList');
+const favList = document.getElementById('favList');
+
+let audio = new Audio();
+audio.crossOrigin = "anonymous";
+audio.preload = 'auto';
+
+let queue = [];        // array of track objects
+let currentIndex = -1; // index in queue
+let isPlaying = false;
+
+const LS_FAV = 'talha_favs_v1';
+const LS_RECENT = 'talha_recent_v1';
+
+function saveFavsToStorage(arr){localStorage.setItem(LS_FAV, JSON.stringify(arr))}
+function loadFavsFromStorage(){try{return JSON.parse(localStorage.getItem(LS_FAV))||[];}catch(e){return []}}
+function saveRecent(q){localStorage.setItem(LS_RECENT, JSON.stringify(q))}
+function loadRecent(){try{return JSON.parse(localStorage.getItem(LS_RECENT))||[];}catch(e){return []}}
+
+function renderRecent(){ const r = loadRecent(); recentList.innerHTML = ''; r.slice(0,6).forEach(term=>{ const b = document.createElement('button'); b.className='small'; b.textContent = term; b.style.background='transparent'; b.style.border='1px solid rgba(255,255,255,0.04)'; b.style.borderRadius='8px'; b.style.padding='6px'; b.style.margin='4px'; b.onclick = ()=>{ searchInput.value = term; doSearch(term); }; recentList.appendChild(b)}); }
+function renderFavs(){ const f = loadFavsFromStorage(); favList.innerHTML=''; if(!f.length) { favList.innerHTML = '<div class="muted small">No favorites yet</div>'; return; } f.forEach(t=>{ const el = document.createElement('div'); el.className='card'; el.style.marginTop='8px'; el.innerHTML = `<div class="cover"><img src="${t.artworkUrl100}" style="width:100%;height:100%;object-fit:cover"></div>
+  <div class="meta"><h4>${escapeHtml(t.trackName)}</h4><p class="muted">${escapeHtml(t.artistName)}</p></div>
+  <div style="margin-left:auto"><button class="playSmall" data-preview="${t.previewUrl}">Play</button></div>`; favList.appendChild(el)
+    el.querySelector('.playSmall').onclick = ()=>{ playPreviewFromObj(t); }
+  })}
+
+function escapeHtml(s){return (s||'').replace(/[&<>"]/g,v=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[v]))}
+
+async function doSearch(q){
+  if(!q || !q.trim()) return;
+  addRecent(q);
+  results.innerHTML = '<div class="muted small">Searching…</div>';
+  try{
+    const res = await fetch(API + encodeURIComponent(q));
+    const json = await res.json();
+    const list = (json.results || []).map(i => ({
+      trackId: i.trackId,
+      trackName: i.trackName,
+      artistName: i.artistName,
+      collectionName: i.collectionName,
+      artworkUrl100: i.artworkUrl100,
+      previewUrl: i.previewUrl,
+      trackTimeMillis: i.trackTimeMillis,
+      trackViewUrl: i.trackViewUrl
+    }));
+    renderResults(list);
+  }catch(err){
+    results.innerHTML = '<div class="muted small">Search failed. Try again.</div>';
+    console.error(err);
+  }
+}
+
+function renderResults(list){
+  queue = list.slice(); // set queue to search results
+  currentIndex = -1;
+  results.innerHTML = '';
+  if(!list.length){ results.innerHTML = '<div class="muted small">No results</div>'; return; }
+  list.forEach((t, idx) => {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `<div class="cover"><img src="${t.artworkUrl100}" style="width:100%;height:100%;object-fit:cover" alt=""></div>
+      <div class="meta"><h4>${escapeHtml(t.trackName)}</h4><p class="muted">${escapeHtml(t.artistName)}</p></div>
+      <div style="margin-left:auto"><button class="playSmall" data-idx="${idx}">Play</button></div>`;
+    results.appendChild(card);
+  });
+  results.querySelectorAll('.playSmall').forEach(b=>{
+    b.addEventListener('click', e=>{
+      const idx = parseInt(e.currentTarget.dataset.idx,10);
+      playAtIndex(idx);
+    });
+  });
+  // auto show nowbar on first load
+  if(list.length) showNowBar();
+}
+
+function playAtIndex(idx){
+  if(idx < 0 || idx >= queue.length) return;
+  currentIndex = idx;
+  const obj = queue[currentIndex];
+  playPreviewFromObj(obj);
+}
+
+function playPreviewFromObj(obj){
+  if(!obj || !obj.previewUrl){
+    alert('Preview not available for this track.');
+    return;
+  }
+  audio.src = obj.previewUrl;
+  audio.currentTime = 0;
+  audio.volume = parseFloat(vol.value);
+  audio.play().then(()=> {
+    isPlaying = true; updatePlayBtn();
+    updateNowMeta(obj);
+    showNowBar();
+  }).catch(err=>{
+    console.error('Play error', err);
+    alert('Cannot play preview (autoplay or network issue). Try clicking the play button again.');
+  });
+}
+
+function updateNowMeta(obj){
+  nowCoverImg.src = obj.artworkUrl100.replace('100x100','300x300');
+  nowTitle.textContent = obj.trackName;
+  nowArtist.textContent = obj.artistName;
+  timeTot.textContent = formatTime(obj.trackTimeMillis ? Math.min(30000, Math.floor(obj.trackTimeMillis/1000)) : 30);
+  updateSaveButton();
+}
+
+function updateSaveButton(){
+  const favs = loadFavsFromStorage();
+  if(currentIndex >= 0 && queue[currentIndex]){
+    const found = favs.some(f=>f.trackId === queue[currentIndex].trackId);
+    saveFav.textContent = found ? '♥ Saved' : '♡ Save';
+  } else saveFav.textContent = '♡ Save';
+}
+
+function formatTime(s){ // s in seconds
+  s = Math.max(0, Math.floor(s));
+  const m = Math.floor(s/60); const ss = (s%60).toString().padStart(2,'0');
+  return `${m}:${ss}`;
+}
+
+// audio events
+audio.addEventListener('timeupdate', ()=>{
+  const dur = audio.duration || 30;
+  const cur = audio.currentTime || 0;
+  const pct = Math.min(100, (cur/dur)*100);
+  progressFill.style.width = pct+'%';
+  timeCur.textContent = formatTime(Math.floor(cur));
+});
+audio.addEventListener('ended', ()=>{ isPlaying=false; updatePlayBtn(); autoNext(); });
+
+function updatePlayBtn(){ playPauseBtn.textContent = isPlaying ? '⏸' : '▶️'; }
+
+playPauseBtn.addEventListener('click', ()=>{
+  if(!audio.src) { if(currentIndex === -1 && queue.length) { playAtIndex(0); return; } else { alert('No track loaded'); return; } }
+  if(isPlaying){ audio.pause(); isPlaying=false; } else { audio.play().catch(()=>{}); isPlaying=true; }
+  updatePlayBtn();
+});
+
+prevBtn.addEventListener('click', ()=>{ if(currentIndex > 0) playAtIndex(currentIndex-1); });
+nextBtn.addEventListener('click', ()=>{ autoNext(); });
+
+function autoNext(){
+  if(currentIndex + 1 < queue.length){ playAtIndex(currentIndex+1); } else { audio.pause(); isPlaying=false; updatePlayBtn(); }
+}
+
+progressBar.addEventListener('click', (e)=>{
+  if(!audio.src) return;
+  const rect = progressBar.getBoundingClientRect();
+  const pct = (e.clientX - rect.left) / rect.width;
+  audio.currentTime = (audio.duration || 30) * pct;
+});
+
+vol.addEventListener('input', ()=>{ audio.volume = parseFloat(vol.value); });
+
+saveFav.addEventListener('click', ()=>{
+  const favs = loadFavsFromStorage();
+  if(currentIndex < 0 || !queue[currentIndex]) return;
+  const item = queue[currentIndex];
+  const exists = favs.some(f=>f.trackId === item.trackId);
+  if(exists){
+    const newFavs = favs.filter(f=>f.trackId !== item.trackId);
+    saveFavsToStorage(newFavs);
+    saveFav.textContent = '♡ Save';
+  } else {
+    favs.unshift(item);
+    saveFavsToStorage(favs);
+    saveFav.textContent = '♥ Saved';
+  }
+  renderFavs();
+});
+
+/* search UI + recent */
+searchBtn.addEventListener('click', ()=>{ const q = searchInput.value.trim(); if(q) doSearch(q); });
+searchInput.addEventListener('keydown', (e)=>{ if(e.key === 'Enter') searchBtn.click(); });
+
+function addRecent(q){
+  const arr = loadRecent();
+  const clean = q.trim();
+  if(!clean) return;
+  const idx = arr.indexOf(clean); if(idx !== -1) arr.splice(idx,1);
+  arr.unshift(clean); if(arr.length > 8) arr.pop();
+  saveRecent(arr); renderRecent();
+}
+
+/* tabs (sidebar) */
+document.querySelectorAll('.nav-btn').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    document.querySelectorAll('.nav-btn').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    const tab = btn.dataset.tab;
+    document.getElementById('sidebarSearch').classList.toggle('hidden', tab !== 'search');
+    document.getElementById('sidebarFavs').classList.toggle('hidden', tab !== 'favorites');
+    document.getElementById('sidebarAbout').classList.toggle('hidden', tab !== 'about');
+    if(tab === 'favorites') renderFavs();
+  });
+});
+
+/* initial */
+renderRecent();
+renderFavs();
+
+/* helper: show now bar */
+function showNowBar(){ nowBar.classList.remove('hidden'); updatePlayBtn(); updateSaveButton(); }
+
+/* small UX: click a result to open iTunes page in new tab */
+results.addEventListener('click', (e)=>{
+  const card = e.target.closest('.card');
+  if(!card) return;
+  const btn = e.target.closest('button');
+  if(btn) return; // clicked play
+  const idx = Array.from(results.children).indexOf(card);
+  const item = queue[idx];
+  if(item && item.trackViewUrl) window.open(item.trackViewUrl, '_blank');
+});
+
+/* load sample on first open: show trending / top results via generic search */
+doSearch('top hits'); // initial fill
+</script>
+</body>
+</html>
